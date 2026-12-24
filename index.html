@@ -63,19 +63,19 @@
 <label>Curso<input id="studentCourse" type="text" required maxlength="40" placeholder="Ej. 3.º BGU"></label>
 <label>Paralelo<input id="studentParallel" type="text" required maxlength="12" placeholder="Ej. A"></label>
 </div>
-<p class="muted">Completa los datos antes de empezar. El registro en Drive todavía no está habilitado; por ahora la calificación se guardará únicamente en este navegador.</p>
+<p class="muted">Al enviar la evaluación se registrarán tus nombres, apellidos, curso, paralelo y calificación en la hoja privada del docente. No se enviarán tus respuestas individuales.</p>
 <div class="buttons"><button type="submit" id="startQuiz" class="primary">Comenzar evaluación</button></div>
 <p id="gateMessage" role="status" aria-live="polite" class="error"></p>
 </form>
 </section>
 <div id="quizWork" hidden>
-<div class="panel"><div id="studentIdentity"><strong id="studentLabel"></strong><span class="attempt-tag">1 intento</span></div><h2>Instrucciones</h2><p class="muted">Responde las seis preguntas. Al finalizar pulsa «Finalizar evaluación». No se permitirá modificar las respuestas ni hacer otro intento en este navegador.</p><div class="progress"><div id="quizProgress"></div></div><strong id="score" aria-live="polite"></strong></div>
+<div class="panel"><div id="studentIdentity"><strong id="studentLabel"></strong><span class="attempt-tag">1 intento</span></div><h2>Instrucciones</h2><p class="muted">Responde las seis preguntas. Al finalizar pulsa «Enviar evaluación». Después del envío no podrás modificar tus respuestas.</p><div class="progress"><div id="quizProgress"></div></div><strong id="score" aria-live="polite"></strong></div>
 <div class="question-grid" id="questions"></div>
-<section class="panel quiz-actions"><div class="buttons"><button id="checkAll" class="primary">Finalizar evaluación</button></div><p id="quizMessage" role="status" aria-live="polite"></p></section>
+<section class="panel quiz-actions"><div class="buttons"><button id="checkAll" class="primary">Enviar evaluación</button></div><p id="quizMessage" role="status" aria-live="polite"></p></section>
 </div>
 <section class="panel" id="submissionDone" hidden aria-live="polite">
-<div class="sent-icon" aria-hidden="true">✓</div><h2>¡Evaluación finalizada!</h2>
-<p class="submitted-note"><strong>No tienes más oportunidades en este navegador.</strong> Tu calificación se guardó en este dispositivo. El envío a la hoja de Drive todavía está pendiente de configuración.</p>
+<div class="sent-icon" aria-hidden="true">✓</div><h2 id="doneTitle">¡Evaluación enviada!</h2>
+<p class="submitted-note" id="doneNote">Tu calificación se registró correctamente. No tienes más oportunidades.</p>
 <strong id="gradeValue" class="submitted-grade"></strong><span class="muted" id="gradeSummary"></span>
 </section>
 </section>
@@ -266,8 +266,9 @@ $('random').onclick=()=>{
  exerciseEdited();
 };
 const qs=[['¿Qué permanece constante durante 2–3?',['Presión','Volumen','Temperatura'],1,'La adición de calor ideal es isócora. La entropía del aire aumenta.'],['La compresión reversible adiabática aumenta la entropía.',['Verdadero','Falso'],1,'No hay transferencia de calor ni generación de entropía.'],['¿Qué representa el área del ciclo P–v?',['Trabajo neto específico (kJ/kg)','Calor rechazado','Temperatura máxima'],0,'La integral cerrada de P dv representa el trabajo neto por kilogramo.'],['Si r=8 y γ=1.4, calcula η en porcentaje.',null,100*(1-8**(-.4)),'Aplica 100(1−8^−0.4) ≈ 56.47 %.'],['Si q entrada=800 kJ/kg y η=50 %, ¿cuánto trabajo se obtiene en kJ/kg?',null,400,'w = η q = 0.5 × 800 = 400 kJ/kg.'],['Un motor real siempre alcanza la eficiencia ideal.',['Verdadero','Falso'],1,'Las pérdidas y la variación de propiedades reducen el rendimiento respecto al modelo ideal comparable.']];
-const QUIZ_KEY='ottoLab.3bgu.quiz.entrega.v1';
-let attempt=null, busy=false;
+const QUIZ_KEY='ottoLab.3bgu.quiz.entrega.v2';
+const GRADE_ENDPOINT='https://script.google.com/macros/s/AKfycbwTQr0bYixjkxG-R5chbc8Iz6hsvuHVmMXiZYMzBUevgC28QEQWnuIyDB-lxHJoCAdn/exec';
+let attempt=null, busy=false, sending=false, receiptTimer=null, receiptFrame=null, receiptForm=null;
 function normalized(s){return s.trim().replace(/\s+/g,' ');}
 function identityPart(s){return normalized(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');}
 function getAttempt(){try{const raw=localStorage.getItem(QUIZ_KEY);if(!raw)return null;const a=JSON.parse(raw);return a&&['active','pending','sent'].includes(a.phase)&&typeof a.id==='string'?a:null}catch(_){return null}}
@@ -287,6 +288,8 @@ function setQuestionsDisabled(disabled){$('questions').querySelectorAll('input')
 function showDone(a){
  
  $('studentGate').hidden=true;$('quizWork').hidden=true;$('submissionDone').hidden=false;
+ $('doneTitle').textContent=a.duplicate?'Evaluación ya registrada':'¡Evaluación enviada correctamente!';
+ $('doneNote').textContent=a.duplicate?'Ya existe un envío para estos datos. No tienes más oportunidades.':'Tu calificación se registró correctamente. No tienes más oportunidades.';
  $('gradeValue').textContent=Number.isFinite(a.grade)?fmt(a.grade,2)+'/10':'';
  $('gradeSummary').textContent=Number.isInteger(a.correct)?a.correct+' de '+qs.length+' respuestas correctas':'';
  $('questions').innerHTML='';
@@ -305,10 +308,10 @@ function showAttempt(a){
  $('studentLabel').textContent=a.first+' '+a.last+' · '+a.course+' / '+a.parallel;
  $('questions').innerHTML=qs.map(([q,opts],i)=>'<div class="step quiz-question" id="question'+i+'"><h3>'+(i+1)+'. '+q+'</h3>'+(opts?opts.map((o,j)=>'<label style="display:block;margin:7px"><input type="radio" name="q'+i+'" value="'+j+'"> '+o+'</label>').join(''):'<input type="number" step="any" inputmode="decimal" id="num'+i+'" placeholder="Respuesta numérica" aria-label="Respuesta a la pregunta '+(i+1)+'">')+'</div>').join('');
  restoreAnswers(a.answers); refreshQuiz();
- const locked=false;
- setQuestionsDisabled(locked);$('checkAll').disabled=false;
- $('checkAll').textContent='Finalizar evaluación';
- quizStatus('');
+ const locked=a.phase==='pending';
+ setQuestionsDisabled(locked);$('checkAll').disabled=sending;
+ $('checkAll').textContent=locked?(sending?'Enviando…':'Reintentar envío'):'Enviar evaluación';
+ quizStatus(locked?'Tu evaluación está cerrada. Si falta la confirmación, reintenta el envío sin cambiar la calificación.':'');
 }
 function quiz(){
  attempt=getAttempt();
@@ -325,8 +328,8 @@ $('studentForm').addEventListener('submit',async function(e){
  }
  busy=true;$('startQuiz').disabled=true;
  try{
-  const key='otto-lab-3bgu-v1|'+[first,last,course,parallel].map(identityPart).join('|');
-  // Stable, opaque 32-hex identifier; the existing receiver deduplicates by attempt ID.
+  const key='otto-lab-3bgu-v2|'+[first,last,course,parallel].map(identityPart).join('|');
+  // El servidor usa este ID para evitar registros duplicados.
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));
   const id=Array.from(new Uint8Array(digest).slice(0,16),v=>v.toString(16).padStart(2,'0')).join('');
   const existing=getAttempt();if(existing){showAttempt(existing);return;}
@@ -348,24 +351,67 @@ function calculateGrade(answers){
  const correct=answers.reduce((sum,v,i)=>sum+(qs[i][1]?v===qs[i][2]:Math.abs(v-qs[i][2])<.15),0);
  return {correct,grade:correct*10/qs.length};
 }
+function endSend(){
+ clearTimeout(receiptTimer);receiptTimer=null;sending=false;
+ if(receiptFrame){receiptFrame.remove();receiptFrame=null;}
+ if(receiptForm){receiptForm.remove();receiptForm=null;}
+}
+function retryMessage(message){
+ endSend();
+ const current=getAttempt();
+ if(current?.phase==='sent'){showDone(current);return;}
+ $('checkAll').disabled=false;$('checkAll').textContent='Reintentar envío';
+ quizStatus(message,'error');
+}
+function sendPending(a){
+ if(sending||a.phase!=='pending')return;
+ sending=true;$('checkAll').disabled=true;$('checkAll').textContent='Enviando…';
+ quizStatus('Registrando tu calificación. Espera la confirmación.');
+ if(!navigator.onLine){retryMessage('No hay conexión. Cuando vuelva Internet, pulsa Reintentar envío.');return;}
+ const frame=document.createElement('iframe');
+ frame.name='ottoReceipt_'+a.id;frame.hidden=true;frame.title='Confirmación de registro';document.body.appendChild(frame);receiptFrame=frame;
+ const form=document.createElement('form');form.hidden=true;form.method='POST';form.action=GRADE_ENDPOINT;form.target=frame.name;
+ const field=document.createElement('input');field.type='hidden';field.name='datos';
+ field.value=JSON.stringify({id:a.id,nombres:a.first,apellidos:a.last,curso:a.course,paralelo:a.parallel,nota:a.grade});
+ form.appendChild(field);document.body.appendChild(form);receiptForm=form;
+ receiptTimer=setTimeout(()=>retryMessage('No recibimos confirmación de Drive. Reintenta el envío; no se duplicará la nota.'),30000);
+ try{form.submit();}catch(_){retryMessage('No se pudo conectar. Reintenta el envío.');}
+}
+window.addEventListener('message',event=>{
+ const a=getAttempt();
+ if(!sending||a?.phase!=='pending')return;
+ const trusted=/^https:\/\/(?:script\.google\.com|(?:[a-z0-9-]+-)?script\.googleusercontent\.com)$/i.test(event.origin);
+ const d=event.data;
+ if(!trusted||!d||typeof d!=='object'||d.tipo!=='otto-lab-registro-nota'||d.id!==a.id)return;
+ if(d.ok===true&&['registrado','ya_registrado'].includes(d.estado)){
+  endSend();
+  const duplicate=d.estado==='ya_registrado';
+  const done={id:a.id,phase:'sent',duplicate,...(duplicate?{}:{grade:a.grade,correct:a.correct}),submittedAt:new Date().toISOString()};
+  if(!persistAttempt(done)){retryMessage('Drive confirmó el registro, pero no se pudo guardar la confirmación en este dispositivo. Reintenta.');return;}
+  showDone(done);
+ }else{retryMessage('Drive no confirmó el registro. Reintenta sin modificar la evaluación.');}
+});
 function finishEvaluation(){
- if(!attempt||attempt.phase==='sent')return;
+ if(!attempt||attempt.phase==='sent'||sending)return;
  const latest=getAttempt();if(latest?.phase==='sent'){showDone(latest);return;}
+ if(latest?.phase==='pending'){attempt=latest;setQuestionsDisabled(true);sendPending(latest);return;}
  const answers=answerValues(),missing=answers.flatMap((a,i)=>a===null?[i]:[]);
  if(missing.length){
-  quizStatus('Completa las preguntas '+missing.map(i=>i+1).join(', ')+' antes de finalizar.','error');
+  quizStatus('Completa las preguntas '+missing.map(i=>i+1).join(', ')+' antes de enviar.','error');
   missing.forEach(i=>$('question'+i).classList.add('needs-answer'));
   $('question'+missing[0]).querySelector('input')?.focus();return;
  }
- if(!confirm('¿Finalizar definitivamente tu evaluación? No podrás modificar tus respuestas ni realizar otro intento en este navegador.'))return;
- const done={id:attempt.id,phase:'sent',...calculateGrade(answers),submittedAt:new Date().toISOString()};
- if(!persistAttempt(done)){quizStatus('No se pudo guardar tu calificación. Activa el almacenamiento del navegador y vuelve a pulsar el botón.','error');return;}
- setQuestionsDisabled(true);showDone(done);
+ if(!confirm('¿Enviar definitivamente tu evaluación? No podrás modificar tus respuestas.'))return;
+ const result=calculateGrade(answers);
+ const pending={id:attempt.id,phase:'pending',first:attempt.first,last:attempt.last,course:attempt.course,parallel:attempt.parallel,correct:result.correct,grade:Math.round(result.grade*100)/100};
+ if(!persistAttempt(pending)){quizStatus('No se pudo preparar un envío seguro. Activa el almacenamiento del navegador y vuelve a pulsar el botón.','error');return;}
+ setQuestionsDisabled(true);sendPending(pending);
 }
 window.addEventListener('storage',event=>{
  if(event.key!==QUIZ_KEY)return;
- const latest=getAttempt();if(latest&&latest.phase==='sent'){attempt=latest;showDone(latest);}
- 
+ const latest=getAttempt();
+ if(latest?.phase==='sent'){endSend();attempt=latest;showDone(latest);}
+ else if(latest?.phase==='pending'&&!sending){showAttempt(latest);}
 });
 $('checkAll').onclick=finishEvaluation;
 
